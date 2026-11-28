@@ -1,7 +1,7 @@
 // Build state (kept in localStorage) and the item cache loaded from the API.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
-import { sharedBuild } from './share';
+import { isShareLink, sharedBuild } from './share';
 import { buffOk, cleanGear, type Catalog } from './calc';
 import { ACTIVE_SLOTS, CLASSES, MAX_LEVEL, MIN_STAT, STAT_KEYS, STORAGE_KEY } from './constants';
 import type { BuffLevel, BuildState, Gear, Item, Meta, StatKey } from './types';
@@ -81,7 +81,7 @@ export function useCalc() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [items, setItems] = useState<Record<string, Item>>({});
   // a share link (#b=…) opens that build read-only, without touching the saved tabs
-  const [view] = useState(() => location.hash.startsWith('#b='));
+  const [view] = useState(() => isShareLink());
   const [tabs, setTabs] = useState(loadTabs);
   const state = tabs.list[tabs.active].build;
   const setStateRaw = useCallback((fn: (s: BuildState) => BuildState) =>
