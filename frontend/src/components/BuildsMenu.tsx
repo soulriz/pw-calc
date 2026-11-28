@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { shareUrl } from '../share';
 import type { BuildState } from '../types';
 
 const Icon = ({ d }: { d: string }) => (
@@ -78,6 +79,10 @@ export function BuildsMenu({ state, title, current, setCurrent, replace, onReset
         {current && <button className="btn" disabled={busy} onClick={() => run(async () => { await api.deleteBuild(current); setCurrent(null); await refresh(); flash('Видалено'); })}>Видалити</button>}
       </div>
       <div className="toolbar">
+        <button className="btn" disabled={busy} title="Посилання на цю збірку: інші бачать її, але змінити не можуть" onClick={() => run(async () => {
+          const url = await shareUrl(state);
+          try { await navigator.clipboard.writeText(url); flash('Посилання скопійовано'); } catch { window.prompt('Скопіюйте посилання:', url); }
+        })}><Icon d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />Поділитися</button>
         <button className="btn" disabled={busy} title="Усі збережені збірки у файл .json" onClick={exportAll}><Icon d="M12 4v11m-5-5 5 5 5-5M5 20h14" />Експорт</button>
         <label className={'btn ' + (busy ? 'pointer-events-none opacity-45' : '')} title="Додати збірки з файлу .json">
           <Icon d="M12 15V4m-5 5 5-5 5 5M5 20h14" />Імпорт

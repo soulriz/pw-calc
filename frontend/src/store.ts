@@ -1,6 +1,7 @@
 // Build state (kept in localStorage) and the item cache loaded from the API.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
+import { sharedBuild } from './share';
 import { buffOk, cleanGear, type Catalog } from './calc';
 import { ACTIVE_SLOTS, CLASSES, MAX_LEVEL, MIN_STAT, STAT_KEYS, STORAGE_KEY } from './constants';
 import type { BuffLevel, BuildState, Gear, Item, Meta, StatKey } from './types';
@@ -79,6 +80,8 @@ function loadTabs(): { list: Tab[]; active: number } {
 export function useCalc() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [items, setItems] = useState<Record<string, Item>>({});
+  // a share link (#b=…) opens that build read-only, without touching the saved tabs
+  const [view] = useState(() => location.hash.startsWith('#b='));
   const [tabs, setTabs] = useState(loadTabs);
   const state = tabs.list[tabs.active].build;
   const setStateRaw = useCallback((fn: (s: BuildState) => BuildState) =>
@@ -112,7 +115,7 @@ export function useCalc() {
     (async () => {
       try {
         const m = await api.meta();
-        const t0 = loadTabs();
+        const t0 = view ? { list: [{ title: '', build: sanitize(await sharedBuild()), serverId: null }], active: 0 } : loadTabs();
         const ids = t0.list.flatMap(t => [...Object.values(t.build.gear).map(g => g.id), ...t.build.inv.map(g => g.id)]);
         const list = await api.itemsByIds([...new Set(ids)]);
         const map = Object.fromEntries(list.map(i => [i.id, i]));
@@ -128,14 +131,15 @@ export function useCalc() {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || view) return;
     try {
       localStorage.setItem(TABS_KEY, JSON.stringify(tabs));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));  // the active build, as before tabs
     } catch { /* storage unavailable */ }
   }, [tabs, state, ready]);
 
-  const update = setStateRaw;
+  const noop = useCallback(() => {}, []);
+  const update = view ? noop : setStateRaw;
 
   // tabs: several builds side by side
   const selectTab = useCallback((i: number) => setTabs(t => ({ ...t, active: Math.min(Math.max(0, i), t.list.length - 1) })), []);
@@ -169,5 +173,5 @@ export function useCalc() {
   const setStat = useCallback((k: StatKey, v: number) => update(s => ({ ...s, stats: { ...s.stats, [k]: v } })), [update]);
 
   return { meta, cat, state, ready, error, update, replace, remember, ensureItems, setStat,
-           tabs, selectTab, addTab, closeTab, renameTab, setServerId };
+           tabs, selectTab, addTab, closeTab, renameTab, setServerId, view };
 }
