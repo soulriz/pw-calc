@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { classOk, problems, stoneSide, type Catalog } from '../calc';
+import { classOk, compute, problems, stoneSide, type Catalog } from '../calc';
 import { CLASSES, CLASS_BIT, CUSTOM, INV_MAX, RANGED, SLOT } from '../constants';
 import { dec, nf, norm } from '../format';
 import type { BuildState, Gear, Item } from '../types';
@@ -115,6 +115,7 @@ export function ItemSheet({ slotId, state, cat, update, remember, onClose }: {
   }) }));
 
   const C = CLASSES[state.cls];
+  const extra = compute(state, cat).reqExtra(slotId);
   const sq = norm(stoneQ);
   const stoneOptions = (keep: string | null) => cat.meta.stones.filter(st => {
     const sd = it && stoneSide(st, it);
@@ -145,7 +146,7 @@ export function ItemSheet({ slotId, state, cat, update, remember, onClose }: {
           <label className="mt-2 flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={onlyCls} onChange={e => setOnlyCls(e.target.checked)} /> Лише для мого класу</label>
           <ul className={'mt-2 grid max-h-[38vh] gap-1.5 overflow-auto overscroll-contain pr-1 ' + (loading ? 'opacity-60' : '')}>
             {list.map(i => {
-              const probs = problems(i, state, cat.items);
+              const probs = problems(i, state, cat.items, extra);
               const reqs = probs.filter(p => p.type === 'req').map(p => p.text);
               const warn = !classOk(i, state.cls) ? `Недоступно для класу «${C.name}»` : reqs.length ? 'Не вистачає: ' + reqs.join(', ') : '';
               const on = it?.id === i.id;

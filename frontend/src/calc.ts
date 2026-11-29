@@ -1,7 +1,7 @@
 // Character formulas (from mypers.world) and item rules, as pure functions of the build and the catalog.
 import { ACTIVE_SLOTS, CLASSES, CLASS_BIT, CUSTOM, FIST, RANGED, REF, REQ_SHORT, STAT_KEYS } from './constants';
 import { dec } from './format';
-import type { BuffLevel, BuffSkill, BuildState, Gear, Item, Meta, Stone, StoneSide } from './types';
+import type { BuffLevel, BuffSkill, BuildState, Gear, Item, Meta, StatKey, Stone, StoneSide } from './types';
 
 export interface Catalog {
   items: Record<string, Item>;
@@ -18,7 +18,8 @@ export const custText = (c: { k: string; v: number }) =>
 
 export interface Problem { type: 'class' | 'req'; text?: string }
 /** items: the catalog, needed to check that ammo fits the worn weapon (type and grade) */
-export function problems(it: Item, s: BuildState, items?: Record<string, Item>): Problem[] {
+/** extra: attribute bonus from the other worn gear, which counts toward stat requirements as in the game */
+export function problems(it: Item, s: BuildState, items?: Record<string, Item>, extra: Partial<Record<StatKey, number>> = {}): Problem[] {
   const p: Problem[] = [];
   if (it.slot === 'ammo') {
     const w = items?.[s.gear.weapon?.id ?? ''];
@@ -29,7 +30,7 @@ export function problems(it: Item, s: BuildState, items?: Record<string, Item>):
   if (it.lvl > s.level) p.push({ type: 'req', text: 'рівень ' + it.lvl });
   for (const k of STAT_KEYS) {
     const need = it.req?.[k];
-    if (need && s.stats[k] < need) p.push({ type: 'req', text: REQ_SHORT[k] + ' ' + need });
+    if (need && s.stats[k] + (extra[k] || 0) < need) p.push({ type: 'req', text: REQ_SHORT[k] + ' ' + need });
   }
   return p;
 }
@@ -62,7 +63,44 @@ export interface Output {
   physRed: number; magRed: number; spirit: number; soul: number; stealth: number; detect: number;
   dmgMon: number; defMon: number; pPen: number; mPen: number;
 }
-export interface Result { out: Output; status: Record<string, Problem[]>; equipped: number; G: Record<string, number> }
+export interface Result { out: Output; status: Record<string, Problem[]>; equipped: number; G: Record<string, number>; reqExtra: (slotId: string) => Partial<Record<StatKey, number>> }
+
+/** what a worn item adds (its stats, stones, properties, refine on armour); sets and weapon damage are counted elsewhere */
+function itemEffects(it: Item, g: Gear, cat: Catalog): [string, number][] {
+  const out: [string, number][] = Object.entries(it.stats || {});
+  for (const id of g.s) { const sd = stoneSide(cat.stones[id ?? ''], it); if (sd?.e) out.push(...Object.entries(sd.e)); }
+  for (const k of g.a) { const e = it.add?.[k]?.e; if (e) for (const [kk, v] of Object.entries(e)) out.push([kk, g.v?.[k] ?? v]); }
+  for (const f of it.fix || []) if (f.e) out.push(...Object.entries(f.e));
+  for (const c of g.c) out.push([c.k, c.v]);
+  const add = refineAdd(it, g.r);
+  if (add && it.slot !== 'weapon') for (const k of it.ref!.stat.split('+')) out.push([k, add]);
+  return out;
+}
+
+/** Attribute bonus of the worn items whose requirements are met, counting other items' bonuses (an item cannot enable itself).
+ *  Bonuses only grow, so repeating until nothing changes ends. shortcut: set bonuses do not count toward requirements. */
+function reqBonus(s: BuildState, cat: Catalog) {
+  const own: Record<string, Partial<Record<StatKey, number>>> = {};
+  for (const sl of ACTIVE_SLOTS) {
+    const g = s.gear[sl.id], it = g && cat.items[g.id];
+    if (!it) continue;
+    const o: Partial<Record<StatKey, number>> = {};
+    for (const [k, v] of itemEffects(it, g, cat)) if ((STAT_KEYS as string[]).includes(k)) o[k as StatKey] = (o[k as StatKey] || 0) + v;
+    own[sl.id] = o;
+  }
+  const minus = (a: Partial<Record<StatKey, number>>, b: Partial<Record<StatKey, number>> = {}) =>
+    Object.fromEntries(STAT_KEYS.map(k => [k, (a[k] || 0) - (b[k] || 0)])) as Record<StatKey, number>;
+  let total: Partial<Record<StatKey, number>> = {};
+  for (let pass = 0; pass < 20; pass++) {
+    const next: Partial<Record<StatKey, number>> = {};
+    for (const id of Object.keys(own))
+      if (!problems(cat.items[s.gear[id].id], s, cat.items, minus(total, own[id])).length)
+        for (const k of STAT_KEYS) next[k] = (next[k] || 0) + (own[id][k] || 0);
+    if (STAT_KEYS.every(k => (next[k] || 0) === (total[k] || 0))) break;
+    total = next;
+  }
+  return (slotId: string) => minus(total, own[slotId]);
+}
 
 export function compute(s: BuildState, cat: Catalog): Result {
   const C = CLASSES[s.cls];
@@ -73,28 +111,23 @@ export function compute(s: BuildState, cat: Catalog): Result {
   const status: Record<string, Problem[]> = {};
   let weapon: Item | null = null, ammo = 0, wRefP = 0, wRefM = 0, equipped = 0;
   const setCount: Record<string, number> = {};
+  const reqExtra = reqBonus(s, cat);
 
   for (const sl of ACTIVE_SLOTS) {
     const g = s.gear[sl.id];
     const it = g && cat.items[g.id];
     if (!it) continue;
     equipped++;
-    const probs = problems(it, s, cat.items);
+    const probs = problems(it, s, cat.items, reqExtra(sl.id));
     status[sl.id] = probs;
     if (probs.length) continue; // an item works only when its requirements are met
-    for (const [k, v] of Object.entries(it.stats || {})) addG(k, v);
-    for (const id of g.s) { const sd = stoneSide(cat.stones[id ?? ''], it); if (sd?.e) for (const [k, v] of Object.entries(sd.e)) addG(k, v); }
-    for (const k of g.a) { const e = it.add?.[k]?.e; if (e) for (const [kk, v] of Object.entries(e)) addG(kk, g.v?.[k] ?? v); }
-    for (const f of it.fix || []) if (f.e) for (const [k, v] of Object.entries(f.e)) addG(k, v);
-    for (const c of g.c) addG(c.k, c.v);
+    for (const [k, v] of itemEffects(it, g, cat)) addG(k, v);
     if (it.set) setCount[it.set] = (setCount[it.set] || 0) + 1;
     const add = refineAdd(it, g.r);
     if (it.slot === 'ammo') ammo = it.dmg || 0;
     if (it.slot === 'weapon') {
       weapon = it;
       if (add) { if (it.ref!.stat === 'patk') wRefP = add; else wRefM = add; }
-    } else if (add) {
-      for (const k of it.ref!.stat.split('+')) addG(k, add);
     }
   }
 
@@ -167,7 +200,7 @@ export function compute(s: BuildState, cat: Catalog): Result {
     spirit: g0('spirit'), soul: (50 + L) * L + g0('soul'), stealth: g0('stealth'), detect: L + g0('detect'),
     dmgMon: g0('dmgMon'), defMon: g0('defMon'), pPen: g0('pPen'), mPen: g0('mPen'),
   };
-  return { out, status, equipped, G };
+  return { out, status, equipped, G, reqExtra };
 }
 
 /** Normalised gear entry; drops stones/properties the item cannot have. */

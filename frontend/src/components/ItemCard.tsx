@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { classOk, custText, problems, refineAdd, stoneSide, type Catalog } from '../calc';
+import { classOk, compute, custText, problems, refineAdd, stoneSide, type Catalog } from '../calc';
 import { ACTIVE_SLOTS, CLASSES, CLASS_NAMES, REQ_GAME, TYPE_NAME } from '../constants';
 import { dec, nf } from '../format';
 import type { BuildState, Gear, Item } from '../types';
@@ -7,6 +7,10 @@ import type { BuildState, Gear, Item } from '../types';
 /** Item tooltip in the style of the game client. */
 export function ItemCard({ it, g, state, cat }: { it: Item; g?: Gear; state: BuildState; cat: Catalog }) {
   const r = g?.r || 0, n = g?.n || 0;
+  // requirements count the attribute bonus of the other worn items (the slot it is in, or would go to)
+  const slotId = ACTIVE_SLOTS.find(sl => g && state.gear[sl.id] === g)?.id ?? ACTIVE_SLOTS.find(sl => sl.type === it.slot)?.id ?? '';
+  const extra = compute(state, cat).reqExtra(slotId);
+  const probs = problems(it, state, cat.items, extra);
   const L: ReactNode[] = [];
   const line = (t: ReactNode, cls = '') => L.push(<div key={L.length} className={cls}>{t}</div>);
   const refAdd = refineAdd(it, r);
@@ -33,7 +37,7 @@ export function ItemCard({ it, g, state, cat }: { it: Item; g?: Gear; state: Bui
   }
   if (it.slot === 'ammo') {
     line(`Фізична атака зброї +${nf(it.dmg || 0)}`);
-    line(`Для зброї: ${it.sub}, ранг ${it.gr}–${it.grMax}`, problems(it, state, cat.items).length ? 'text-bad' : '');
+    line(`Для зброї: ${it.sub}, ранг ${it.gr}–${it.grMax}`, probs.length ? 'text-bad' : '');
   }
   if (it.dur) line(`Міцність ${nf(it.dur)}/${nf(it.dur)}`);
   if (it.cm && it.cm !== 4095)
@@ -41,7 +45,7 @@ export function ItemCard({ it, g, state, cat }: { it: Item; g?: Gear; state: Bui
   if (it.slot !== 'ammo') line(`Необхідний рівень: ${it.lvl}`, state.level >= it.lvl ? '' : 'text-bad');
   for (const k of ['str', 'dex', 'int', 'vit'] as const) {
     const need = it.req?.[k];
-    if (need) line(`${REQ_GAME[k]}: ${nf(need)}`, state.stats[k] >= need ? '' : 'text-bad');
+    if (need) line(`${REQ_GAME[k]}: ${nf(need)}`, state.stats[k] + (extra[k] || 0) >= need ? '' : 'text-bad');
   }
   for (const k of g?.a || []) {
     const a = it.add?.[k];
@@ -68,6 +72,6 @@ export function ItemCard({ it, g, state, cat }: { it: Item; g?: Gear; state: Bui
   if (it.price) line(`Ціна: ${nf(it.price)}`);
   if (g?.m) line(`Творець: ${g.m}`, 'text-ok');
   if (!classOk(it, state.cls)) line(`Недоступно для класу «${CLASSES[state.cls].name}»`, 'text-bad');
-  if (problems(it, state, cat.items).length) line('Предмет не діє, доки не виконано вимоги.', 'text-bad');
+  if (probs.length) line('Предмет не діє, доки не виконано вимоги.', 'text-bad');
   return <div className="card-game">{L}</div>;
 }
